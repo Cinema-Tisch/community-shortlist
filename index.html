@@ -1422,7 +1422,15 @@ function supabaseBackend() {
     },
     async logout() { await sb.auth.signOut(); uid = null; admin = false; },
     async setShowVotes(v) { must(await sb.from("settings").update({ show_votes: v }).eq("id", 1)); },
-    async setXmasOffYear(v) { must(await sb.from("settings").update({ xmas_off_year: v }).eq("id", 1)); },
+    async setXmasOffYear(v) {
+      const r = await sb.from("settings").update({ xmas_off_year: v }).eq("id", 1).select("xmas_off_year");
+      if (r.error) {
+        if (/xmas_off_year/.test(r.error.message || "") || r.error.code === "42703" || r.error.code === "PGRST204")
+          throw new Error("In Supabase fehlt noch die Spalte xmas_off_year. Bitte den SQL-Befehl aus der Anleitung ausführen.");
+        throw r.error;
+      }
+      if (!r.data || !r.data.length) throw new Error("Die Einstellung wurde nicht gespeichert (keine Schreibrechte für die Tabelle settings).");
+    },
     async approve(id) { must(await sb.from("films").update({ status: "approved" }).eq("id", id)); },
     async update(id, fields) { must(await sb.from("films").update(fields).eq("id", id)); },
     async remove(id) { must(await sb.from("films").delete().eq("id", id)); },
@@ -1774,13 +1782,29 @@ function xmasSeason() {
   const d = new Date();
   return d.getMonth() === 11 && d.getDate() <= 28;          // jedes Jahr 1. bis 28. Dezember
 }
+/* Weihnachtslook umschalten, ohne dass die Seite springt:
+   Der Schieber bleibt an seiner Stelle auf dem Bildschirm, der Wechsel wird weich überblendet. */
+let xmasAnimate = false;
+function setXmasClass(on) {
+  const b = document.body;
+  if (b.classList.contains("xmas") === on) return;
+  const anchor = $("#xmasSwitch");
+  const y0 = anchor && anchor.offsetParent ? anchor.getBoundingClientRect().top : null;
+  const flip = () => {
+    b.classList.toggle("xmas", on);
+    if (y0 != null) { const d = anchor.getBoundingClientRect().top - y0; if (Math.abs(d) > 0.5) window.scrollBy(0, d); }
+  };
+  if (xmasAnimate && document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(flip);
+  else flip();
+  xmasAnimate = false;
+}
 function applyXmas() {
   const year = new Date().getFullYear();
   const season = xmasSeason();
   const forced = new URLSearchParams(location.search).get("xmas") === "on";
   const on = season && (forced || state.xmasOffYear !== year);
   document.body.classList.toggle("xmas-season", season);
-  document.body.classList.toggle("xmas", on);
+  setXmasClass(on);
   try { localStorage.setItem("ct-xmas-off", state.xmasOffYear == null ? "" : String(state.xmasOffYear)); } catch (e) {}
   const sw = $("#xmasSwitch"); if (sw) sw.setAttribute("aria-checked", String(state.xmasOffYear !== year));
   snow.sync();
@@ -3238,8 +3262,13 @@ $("#teamLink").addEventListener("click", async () => {
 $("#xmasSwitch").addEventListener("click", () => {
   const year = new Date().getFullYear();
   const next = state.xmasOffYear === year ? null : year;     // aus gilt nur bis Jahresende, nächsten Dezember wieder automatisch an
-  state.xmasOffYear = next; applyXmas();
-  teamDo(() => api.setXmasOffYear(next), next ? "Weihnachtsdesign ist für alle aus (bis nächsten Dezember)." : "Weihnachtsdesign ist wieder für alle an.");
+  const sw = $("#xmasSwitch");
+  sw.setAttribute("aria-checked", String(next === null));   // Schieber bewegt sich sofort …
+  teamDo(async () => {
+    try { await api.setXmasOffYear(next); }
+    catch (e) { sw.setAttribute("aria-checked", String(state.xmasOffYear !== year)); throw e; }   // … nicht gespeichert: Schieber zurück, Look bleibt
+    state.xmasOffYear = next; xmasAnimate = true; applyXmas();   // … der Look wechselt erst, wenn es gespeichert ist
+  }, next ? "Weihnachtsdesign ist für alle aus (bis nächsten Dezember)." : "Weihnachtsdesign ist wieder für alle an.");
 });
 $("#votesToggle").addEventListener("click", () => {
   const v = !state.showVotes;
