@@ -949,10 +949,12 @@ body.xmas-anim .kicker,body.xmas-anim .card h2 .num{transition:background-color 
 
 /* ===== Klassische Deko (Standard-Look): gleiche Regeln wie die Weihnachtsdeko ===== */
 .cd-tickets{--w:112px;--r:6deg;top:170px}
-.cd-mikro{--w:235px;--r:-12deg;top:250px}
+.cd-mikro{--w:235px;--r:12deg;top:250px}
 .cd-handy{--w:100px;--r:16deg;top:790px;left:min(calc(100% - var(--w) - 10px), calc(50% + 352px))}
+/* Mikrofone: Gitterkopf zeigt immer von der Seitenmitte weg (links gespiegelt) */
+.classic-deco img.cd-mikro{transform:rotate(var(--r)) scaleX(-1);filter:drop-shadow(-5px 7px 0 rgba(15,10,6,.3))}
 .cd-tickets2{--w:90px;--r:-26deg;top:720px}
-.cd-mikro2{--w:221px;--r:168deg;top:1250px}
+.cd-mikro2{--w:221px;--r:-10deg;top:1250px}
 .cd-handy2{--w:94px;--r:-20deg;top:1440px}
 .cd-tickets3{--w:96px;--r:38deg;top:2070px}
 /* Kaffeetasse an der Stelle der Punschtasse */
@@ -964,8 +966,9 @@ body.xmas .cloth > .classic-deco{transform:translateY(10px)}
 body.xmas-anim .classic-deco,body.xmas-anim .card-suggest::before{transition:opacity var(--xt) ease,visibility var(--xt),transform var(--xt) cubic-bezier(.3,1.25,.5,1)}
 @media (max-width:560px){
   .card-suggest::before{right:-12px;top:-46px;width:62px;height:87px}
-  .classic-deco .cd-mikro{--w:67px;left:4px;top:62px}
-  .classic-deco .cd-tickets{--w:60px;left:auto;right:4px;top:60px}
+  .classic-deco .cd-mikro{--w:88px;left:2px;top:30px}
+  .classic-deco .cd-mikro2{--w:84px;left:auto;right:2px;top:40px;--r:-8deg}
+  .classic-deco .cd-tickets{--w:60px;top:430px}
 }
 
 /* Easteregg: Klick aufs Logo spielt das Intro (Dezember: Weihnachtsintro) */
