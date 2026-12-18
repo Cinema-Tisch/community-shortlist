@@ -982,7 +982,6 @@ main.cloth{z-index:1}
 .ws{position:absolute;left:0;right:0;z-index:0;padding:0 calc(34px + env(safe-area-inset-right,0px)) 60px calc(34px + env(safe-area-inset-left,0px))}
 .ws-in > *{max-width:690px;margin-left:auto;margin-right:auto}   /* schmaler als die Decke: keine Kante schaut darunter hervor */
 .ws[hidden]{display:none}
-.ws.wiping{overflow:hidden}   /* beim Zurücklegen: Fenster wandert nach rechts, Inhalt gegenläufig – nur verschobene Ebenen, kein Neuzeichnen */
 .ws-head{text-align:center;margin-bottom:30px}
 .ws-sign{display:inline-block;font-family:"Playfair Display",Georgia,serif;font-weight:900;color:var(--navy-ink);
   font-size:clamp(32px,6.4vw,48px);line-height:1;padding:14px 28px 16px;background:var(--paper);
@@ -4358,33 +4357,33 @@ async function closeWerkstatt(now = false) {
     ws.style.top = (ws.offsetTop - S) + "px";
     scrollTo(0, 0);
   }
-  // Robust und flüssig (Safari): Decke neben dem Bildschirm aufbauen, ihre Bilder vorab entpacken, erst dann starten.
-  // Bewegt werden nur Ebenen (transform) – das übernimmt der Grafikteil des Browsers, auch wenn die Seite gerade rechnet.
-  // Die Werkstatt verschwindet hinter der Vorderkante: ihr Rahmen wandert mit der Kante nach rechts, ihr Inhalt gleich weit zurück.
+  // Decke neben dem Bildschirm aufbauen, ihre Bilder vorab entpacken, dann reinziehen (nur eine verschobene Ebene).
+  // Sie gleitet über die Werkstatt; was über ihre Oberkante hinausragt (nach Runterscrollen z. B. das Schild),
+  // verschwindet in dem Moment, in dem die Vorderkante der Decke darunter durchgezogen ist.
   const anim = !now && !reduceMotion() && !!cloth.animate, D = Math.round(innerWidth * 1.6), T = 800;
   if (anim) cloth.style.transform = `translateX(${-D}px) rotate(-.6deg)`;
   cloth.hidden = false;
   if (anim) {
-    // rechte Kante der Decke an ihrem Platz, oben gemessen (die Decke ist leicht gedreht: unten steht sie weiter rechts)
-    const baseRight = cloth.getBoundingClientRect().right + D - cloth.offsetHeight * Math.sin(.6 * Math.PI / 180) + 6;
+    const r0 = cloth.getBoundingClientRect();
+    const right = r0.right + D - cloth.offsetHeight * Math.sin(.6 * Math.PI / 180);   // Vorderkante oben, an ihrem Platz
     const imgs = [...cloth.querySelectorAll("img")].map(i => i.decode ? i.decode().catch(() => {}) : null);
     await Promise.race([Promise.all(imgs), new Promise(r => setTimeout(r, 600))]);
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    // Weg: schnell rein, kurz 10 px drüber, zurück an den Platz (als Stützpunkte, damit Decke und Werkstatt-Kante exakt gleich laufen)
     const pos = p => p < .84 ? -D + (D + 10) * (1 - (1 - p / .84) ** 3) : 10 * (1 - (q => q * q * (3 - 2 * q))((p - .84) / .16));
-    const N = 40, fc = [], fw = [], fi = [];
-    for (let i = 0; i <= N; i++) {
-      const x = pos(i / N), e = Math.max(0, baseRight + x).toFixed(1);
-      fc.push({ transform: `translateX(${x.toFixed(1)}px) rotate(-.6deg)` });
-      fw.push({ transform: `translateX(${e}px)` }); fi.push({ transform: `translateX(-${e}px)` });
-    }
-    ws.classList.add("wiping");
-    const opt = { duration: T, fill: "forwards" }, inner = $("#wsIn");
-    const runs = [cloth.animate(fc, opt), ws.animate(fw, opt), inner.animate(fi, opt)];
+    const fc = []; for (let i = 0; i <= 40; i++) fc.push({ transform: `translateX(${pos(i / 40).toFixed(1)}px) rotate(-.6deg)` });
+    const run = cloth.animate(fc, { duration: T, fill: "forwards" });
     cloth.style.transform = "";
-    await runs[0].finished;
-    runs.forEach(r => r.cancel());
-    ws.classList.remove("wiping");
+    const top = r0.top, timers = [];
+    ws.querySelectorAll(".ws-sign, .ws-bar > *, .ws-drop, .ws-result, .ws-tile, .ws-empty").forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.height === 0 || r.top >= top) return;               // liegt unter der Decke → wird ohnehin verdeckt
+      let p = 0; while (p < 1 && right + pos(p) < r.right) p += .01;
+      timers.push(setTimeout(() => { el.style.visibility = "hidden"; }, p * T));
+    });
+    await run.finished;
+    timers.forEach(clearTimeout);
+    run.cancel();
+    ws.querySelectorAll("[style*=visibility]").forEach(el => { el.style.visibility = ""; });
   }
   ws.hidden = true; ws.style.clipPath = ""; ws.getAnimations().forEach(x => x.cancel()); document.body.style.minHeight = "";
 }
