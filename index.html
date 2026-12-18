@@ -4355,24 +4355,34 @@ async function closeWerkstatt(now = false) {
     wsToTop.base ||= getComputedStyle(document.body).backgroundPositionY.split(",").map(y => y.trim());
     document.body.style.backgroundPositionY = wsToTop.base.map(y => `calc(${y} - ${wsGrain}px)`).join(",");
     ws.style.top = (ws.offsetTop - S) + "px";
-    scrollTo({ top: 0, behavior: "instant" });
+    scrollTo(0, 0);
   }
-  const anim = !now && !reduceMotion() && !!cloth.animate, off = `${-innerWidth * 1.6}px 0`;
-  // Decke erst neben dem Bildschirm aufbauen lassen und dann reinziehen. Sonst rechnet Safari beim Einblenden der langen Decke
-  // so lange, dass die Bewegung schon vorbei ist, wenn das erste Bild kommt – die Decke wäre einfach da.
-  if (anim) cloth.style.translate = off;
+  // Möglichst robust (Safari): Decke neben dem Bildschirm aufbauen, ihre Bilder vorab entpacken, dann Bild für Bild selbst bewegen.
+  // Hängt ein Bild (Safari rechnet), geht die Bewegung dort nur langsamer weiter statt zu springen – sie ist also immer zu sehen.
+  const anim = !now && !reduceMotion(), D = Math.round(innerWidth * 1.6), T = 800;
+  const place = x => { cloth.style.transform = `translateX(${x.toFixed(1)}px) rotate(-.6deg)`; };
+  if (anim) place(-D);
   cloth.hidden = false;
   if (anim) {
-    cloth.offsetHeight;
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
-    // Werkstatt verschwindet hinter der Vorderkante der Decke (auch Teile, die über der Decke liegen) – kein Ausblenden
-    let wiping = true;
-    (function wipe() { if (!wiping) return; ws.style.clipPath = `inset(0 0 0 ${Math.max(0, cloth.getBoundingClientRect().right)}px)`; requestAnimationFrame(wipe); })();
-    const a = cloth.animate([{ translate: off }, { translate: "10px 0", offset: .84 }, { translate: "0 0" }],
-      { duration: 800, easing: "cubic-bezier(.25,.6,.35,1)", fill: "forwards" });
-    await a.finished;
-    wiping = false;
-    cloth.style.translate = ""; a.cancel();
+    const baseRight = cloth.getBoundingClientRect().right + D;          // rechte Kante der Decke an ihrem Platz
+    const imgs = [...cloth.querySelectorAll("img")].map(i => i.decode ? i.decode().catch(() => {}) : null);
+    await Promise.race([Promise.all(imgs), new Promise(r => setTimeout(r, 600))]);
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    // Weg: schnell rein, kurz 10 px drüber, zurück an den Platz
+    const pos = p => p < .84 ? -D + (D + 10) * (1 - (1 - p / .84) ** 3) : 10 * (1 - (q => q * q * (3 - 2 * q))((p - .84) / .16));
+    await new Promise(res => {
+      let p = 0, last = null;
+      const step = ts => {
+        const dt = last == null ? 0 : Math.min(ts - last, 1000 / 30); last = ts;   // höchstens ein 30stel Sekunde pro Bild
+        p = Math.min(1, p + dt / T);
+        const x = pos(p);
+        place(x);
+        ws.style.clipPath = `inset(0 0 0 ${Math.max(0, baseRight + x)}px)`;   // Werkstatt verschwindet hinter der Vorderkante
+        if (p < 1) requestAnimationFrame(step); else res();
+      };
+      requestAnimationFrame(step);
+    });
+    cloth.style.transform = "";
   }
   ws.hidden = true; ws.style.clipPath = ""; ws.getAnimations().forEach(x => x.cancel()); document.body.style.minHeight = "";
 }
@@ -4387,7 +4397,7 @@ function wsToTop(top) {
   if (!wsToTop.base) wsToTop.base = ys.map(y => y.trim());
   b.style.backgroundPositionY = wsToTop.base.map(y => `calc(${y} - ${wsGrain}px)`).join(",");
   ws.style.top = top + "px"; wsFloor = innerHeight; wsFit();
-  scrollTo({ top: 0, behavior: "instant" });
+  scrollTo(0, 0);
 }
 // Die Werkstatt liegt absolut auf den Brettern: Seite (und damit das Holz) so hoch machen, dass sie ganz darauf passt
 let wsFloor = 0;
