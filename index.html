@@ -4343,6 +4343,7 @@ async function openWerkstatt() {
   wsToTop(top);
   $("#wsBack").focus({ preventScroll: true });
   wsCovers = await list; wsRender(true);
+  setTimeout(wsPreDecode, 400);                       // Bilder der Decke schon jetzt entpacken, damit sie später ohne Pause zurückkommt
 }
 async function closeWerkstatt(now = false) {
   if (!wsOpen) return;
@@ -4360,15 +4361,15 @@ async function closeWerkstatt(now = false) {
   // Decke neben dem Bildschirm aufbauen, ihre Bilder vorab entpacken, dann reinziehen (nur eine verschobene Ebene).
   // Sie gleitet über die Werkstatt; was über ihre Oberkante hinausragt (nach Runterscrollen z. B. das Schild),
   // verschwindet in dem Moment, in dem die Vorderkante der Decke darunter durchgezogen ist.
-  const anim = !now && !reduceMotion() && !!cloth.animate, D = Math.round(innerWidth * 1.6), T = 800;
+  const anim = !now && !reduceMotion() && !!cloth.animate, D = Math.round(innerWidth * 1.6), T = 700;
   if (anim) cloth.style.transform = `translateX(${-D}px) rotate(-.6deg)`;
   cloth.hidden = false;
   if (anim) {
     const r0 = cloth.getBoundingClientRect();
     const right = r0.right + D - cloth.offsetHeight * Math.sin(.6 * Math.PI / 180);   // Vorderkante oben, an ihrem Platz
-    const imgs = [...cloth.querySelectorAll("img")].map(i => i.decode ? i.decode().catch(() => {}) : null);
-    await Promise.race([Promise.all(imgs), new Promise(r => setTimeout(r, 600))]);
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    // Bilder sind meist schon entpackt (siehe wsPreDecode); höchstens ganz kurz darauf warten, damit es keine Pause gibt
+    await Promise.race([wsPreDecode(), new Promise(r => setTimeout(r, 80))]);
+    await new Promise(r => requestAnimationFrame(r));
     const pos = p => p < .84 ? -D + (D + 10) * (1 - (1 - p / .84) ** 3) : 10 * (1 - (q => q * q * (3 - 2 * q))((p - .84) / .16));
     const fc = []; for (let i = 0; i <= 40; i++) fc.push({ transform: `translateX(${pos(i / 40).toFixed(1)}px) rotate(-.6deg)` });
     const run = cloth.animate(fc, { duration: T, fill: "forwards" });
@@ -4386,6 +4387,9 @@ async function closeWerkstatt(now = false) {
     ws.querySelectorAll("[style*=visibility]").forEach(el => { el.style.visibility = ""; });
   }
   ws.hidden = true; ws.style.clipPath = ""; ws.getAnimations().forEach(x => x.cancel()); document.body.style.minHeight = "";
+}
+function wsPreDecode() {
+  return Promise.all([...$("main.cloth").querySelectorAll("img")].map(i => i.decode ? i.decode().catch(() => {}) : null));
 }
 // Decke ist weg: Werkstatt an den Seitenanfang holen, ohne dass sich auf dem Bildschirm etwas bewegt –
 // Seite springt nach oben, die Werkstatt und die Holzmaserung im selben Moment um genau so viel mit.
