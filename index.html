@@ -4357,11 +4357,20 @@ async function closeWerkstatt(now = false) {
     ws.style.top = (ws.offsetTop - S) + "px";
     scrollTo({ top: 0, behavior: "instant" });
   }
+  const anim = !now && !reduceMotion() && !!cloth.animate, off = `${-innerWidth * 1.6}px 0`;
+  // Decke erst neben dem Bildschirm aufbauen lassen und dann reinziehen. Sonst rechnet Safari beim Einblenden der langen Decke
+  // so lange, dass die Bewegung schon vorbei ist, wenn das erste Bild kommt – die Decke wäre einfach da.
+  if (anim) cloth.style.translate = off;
   cloth.hidden = false;
-  if (!now && !reduceMotion() && ws.animate) ws.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 600, easing: "ease-in", fill: "forwards" });
-  if (!now && !reduceMotion() && cloth.animate)
-    await cloth.animate([{ translate: `${-innerWidth * 1.6}px 0` }, { translate: "10px 0", offset: .82 }, { translate: "0 0" }],
-      { duration: 700, easing: "cubic-bezier(.2,.75,.35,1)" }).finished;
+  if (anim) {
+    cloth.offsetHeight;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
+    ws.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 650, easing: "ease-in", fill: "forwards" });
+    const a = cloth.animate([{ translate: off }, { translate: "10px 0", offset: .84 }, { translate: "0 0" }],
+      { duration: 800, easing: "cubic-bezier(.25,.6,.35,1)", fill: "forwards" });
+    await a.finished;
+    cloth.style.translate = ""; a.cancel();
+  }
   ws.hidden = true; ws.getAnimations().forEach(x => x.cancel()); document.body.style.minHeight = "";
 }
 // Decke ist weg: Werkstatt an den Seitenanfang holen, ohne dass sich auf dem Bildschirm etwas bewegt –
