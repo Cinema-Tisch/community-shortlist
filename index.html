@@ -1661,11 +1661,21 @@ function supabaseBackend() {
     },
     // Folgenwerkstatt: Cover liegen im privaten Speicher-Bucket „covers“, die Angaben in der Tabelle „covers“ (werkstatt.sql)
     async coverList() {
-      const { data, error } = await sb.from("covers").select("id,name,path,thumb_path,width,height,used_episode,created_at").order("created_at", { ascending: false });
+      const { data, error } = await sb.from("covers").select("id,name,path,thumb_path,width,height,used_episode,created_at,source").order("created_at", { ascending: false });
       if (error) throw error;
-      const paths = data.map(c => c.thumb_path || c.path);
+      const paths = data.filter(c => c.thumb_path).map(c => c.thumb_path);
       const urls = paths.length ? (await sb.storage.from("covers").createSignedUrls(paths, 3600)).data || [] : [];
-      return data.map((c, i) => ({ ...c, thumb: urls[i]?.signedUrl || "" }));
+      const byPath = new Map(urls.map((u, i) => [paths[i], u?.signedUrl || ""]));
+      // Cover vom Artist kommen ohne Vorschaubild – das baut die Seite nach (coverFixThumb)
+      return data.map(c => ({ ...c, thumb: c.thumb_path ? byPath.get(c.thumb_path) || "" : "", needThumb: !c.thumb_path }));
+    },
+    async coverFixThumb(c) {
+      const img = await wsImg(URL.createObjectURL(await this.coverBlob(c)));
+      const thumb_path = `thumbs/${c.id}.jpg`, bucket = sb.storage.from("covers");
+      must(await bucket.upload(thumb_path, await wsThumb(img), { contentType: "image/jpeg", upsert: true }));
+      must(await sb.from("covers").update({ thumb_path, width: img.naturalWidth, height: img.naturalHeight }).eq("id", c.id));
+      URL.revokeObjectURL(img.src);
+      return (await bucket.createSignedUrl(thumb_path, 3600)).data?.signedUrl || "";
     },
     async coverUpload(file, thumb, size) {
       const id = crypto.randomUUID(), ext = (file.name.match(/\.(png|jpe?g|webp)$/i)?.[1] || "png").toLowerCase();
@@ -4453,7 +4463,7 @@ function wsRender(pop = false) {
       <img src="${esc(c.thumb || "")}" alt="" loading="lazy" decoding="async">
       ${c.used_episode ? `<span class="ws-stamp">Folge ${esc(c.used_episode)}</span>` : ""}
       <span class="ws-cap">${esc(c.name.replace(/\.(png|jpe?g|webp)$/i, ""))}</span>
-      <span class="ws-date">${c.loading ? "wird hochgeladen …" : "hochgeladen " + ago(c.created_at)}</span>
+      <span class="ws-date">${c.loading ? "wird hochgeladen …" : c.needThumb ? "Vorschau wird erstellt …" : wsUpDate(c)}</span>
       ${c.loading ? "" : `<button class="mini only ws-del" type="button" data-del="${esc(c.id)}" aria-label="Cover löschen"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg></button>`}
     </div>`).join("")
     : `<p class="ws-empty">Noch keine Cover. Legt oben das erste ab.</p>`;
@@ -4461,6 +4471,23 @@ function wsRender(pop = false) {
     [{ opacity: 0, translate: "0 -16px", scale: "1.04" }, { opacity: 1, translate: "0 0", scale: "1" }],
     { duration: 380, delay: 40 + i * 70, easing: "cubic-bezier(.3,1.3,.5,1)", fill: "backwards" }));
   wsFit();
+  wsThumbsLater();
+}
+// Cover, die der Artist per Kurzbefehl geschickt hat, haben noch kein Vorschaubild: eins nach dem anderen nachbauen
+let wsThumbing = false;
+const wsUpDate = c => "hochgeladen am " + new Date(c.created_at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+async function wsThumbsLater() {
+  if (wsThumbing || !api.coverFixThumb) return;
+  const todo = wsCovers.filter(c => c.needThumb && !c.loading);
+  if (!todo.length) return;
+  wsThumbing = true;
+  for (const c of todo) {
+    try { c.thumb = await api.coverFixThumb(c); c.needThumb = false; }
+    catch (e) { console.error(e); c.needThumb = false; }
+    const tile = document.querySelector(`.ws-tile[data-id="${CSS.escape(c.id)}"]`);
+    if (tile) { tile.querySelector("img").src = c.thumb; tile.querySelector(".ws-date").textContent = wsUpDate(c); }
+  }
+  wsThumbing = false;
 }
 
 async function wsThumb(img) {
@@ -4503,14 +4530,14 @@ async function wsNextEp() {
 }
 async function wsMake(cover, tile) {
   if (wsBusy) return;
-  const asked = dialog({ title: "Für welche Folge?", text: "Die Seite baut die gewählten Dateien und packt sie in eine ZIP-Datei.",
+  const asked = dialog({ title: "Für welche Folge?", text: "Die Seite baut die gewählten Dateien. Mehrere kommen zusammen als ZIP-Datei, eine einzelne direkt.",
     fields: [{ name: "n", label: "Folge", type: "number", value: cover.used_episode || await wsNextEp(), required: true },
              { name: "files", label: "In die ZIP", type: "checks", required: true, options: [
                { value: "cover", label: "Cover", checked: true },
                { value: "post", label: "Insta-Post", checked: true },
                { value: "dvd", label: "DVD ohne Hintergrund", checked: false }] },
              { name: "look", label: "Rahmen", type: "checks", options: [{ value: "xmas", label: "Weihnachtsrahmen (Glühwein)", checked: false }] }],
-    confirm: "ZIP herunterladen" });
+    confirm: "Herunterladen" });
   // Beschriftung „Insta-Post „Folge 64““ wächst mit der eingetippten Nummer mit
   const nIn = $("#mf0"), postLbl = $('#mf1 input[value="post"] + span');
   const lbl = () => { postLbl.textContent = `Insta-Post „Folge ${nIn.value.trim() || "…"}“`; };
@@ -4538,24 +4565,25 @@ async function wsMake(cover, tile) {
       URL.revokeObjectURL(url);
     }
     for (const f of files) f.data = new Uint8Array(await f.blob.arrayBuffer());
-    const zip = wsZip(files);
-    wsDownload(zip, `${base}.zip`);
+    // eine Datei: direkt herunterladen, mehrere: als ZIP
+    const pack = files.length === 1 ? { blob: files[0].blob, name: files[0].name, zip: false } : { blob: wsZip(files), name: `${base}.zip`, zip: true };
+    wsDownload(pack.blob, pack.name);
     if (cover.used_episode !== n) { await api.coverMark(cover.id, n); cover.used_episode = n; }
-    wsShowResult(n, files, zip, base);
+    wsShowResult(n, files, pack);
     wsCovers = await api.coverList(); wsRender();
   } catch (e) { console.error(e); toast("Das hat nicht geklappt: " + (e.message || e), true); }
   finally { wsBusy = false; tile?.classList.remove("working"); }
 }
-function wsShowResult(n, files, zip, base) {
+function wsShowResult(n, files, pack) {
   if (wsLast) wsLast.forEach(u => URL.revokeObjectURL(u));
   const urls = files.map(f => URL.createObjectURL(f.blob)); wsLast = urls;
   const box = $("#wsResult");
   box.innerHTML = `<h2>Folge ${esc(n)} ist fertig</h2>
-    <p class="hint">Die ZIP-Datei wird heruntergeladen. Falls nicht: unten noch einmal laden oder die Bilder einzeln antippen.</p>
+    <p class="hint">${pack.zip ? "Die ZIP-Datei" : "Die Datei"} wird heruntergeladen. Falls nicht: unten noch einmal laden oder ${pack.zip ? "die Bilder einzeln" : "das Bild"} antippen.</p>
     <div class="ws-files">${files.map((f, i) => `<a class="ws-file${f.kind === "dvd" ? " cut" : ""}" href="${urls[i]}" download="${esc(f.name)}"><img src="${urls[i]}" alt="">${esc(f.label)}<span>${esc(f.sub)}</span></a>`).join("")}</div>
-    <div class="ws-actions"><button class="btn small" type="button" id="wsZipAgain">ZIP noch mal laden</button><button class="btn small ghost" type="button" id="wsResClose">Schließen</button></div>`;
+    <div class="ws-actions"><button class="btn small" type="button" id="wsZipAgain">${pack.zip ? "ZIP" : "Datei"} noch mal laden</button><button class="btn small ghost" type="button" id="wsResClose">Schließen</button></div>`;
   box.hidden = false; wsFit();
-  $("#wsZipAgain").onclick = () => wsDownload(zip, `${base}.zip`);
+  $("#wsZipAgain").onclick = () => wsDownload(pack.blob, pack.name);
   $("#wsResClose").onclick = () => { box.hidden = true; wsFit(); };
   box.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" });
 }
