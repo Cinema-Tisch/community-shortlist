@@ -4280,6 +4280,23 @@ async function wsPost(img, n, xmas = false) {
   return c;
 }
 
+/* Cover für die ZIP: immer 3000 × 3000 als JPG und höchstens 2 MB (2.000.000 Byte).
+   Durchsichtige Stellen werden weiß (wie der Schneerand des Weihnachtscovers). Die Qualität wird so hoch wie möglich gewählt. */
+const WS_COVER = { size: 3000, maxBytes: 2000000 };
+async function wsCoverFile(img) {
+  const N = WS_COVER.size, c = wsCanvas(N, N), x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, N, N);
+  x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, N, N);
+  const jpg = q => new Promise(r => c.toBlob(r, "image/jpeg", q));
+  let lo = .4, hi = .95, best = null, b = await jpg(hi);
+  if (b.size <= WS_COVER.maxBytes) return b;
+  for (let i = 0; i < 7; i++) {                       // Qualität eingrenzen: die beste, die unter 2 MB bleibt
+    const q = (lo + hi) / 2; b = await jpg(q);
+    if (b.size <= WS_COVER.maxBytes) { best = b; lo = q; } else hi = q;
+  }
+  return best || await jpg(.4);
+}
+
 /* ZIP ohne Fremdbibliothek (Bilder sind schon komprimiert, deshalb nur „speichern“) */
 const wsCrc = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function wsZip(files) {
@@ -4509,16 +4526,16 @@ async function wsMake(cover, tile) {
   wsBusy = true; tile?.classList.add("working");
   try {
     const blob = await api.coverBlob(cover), base = `Cinema-Tisch_Folge${n}`, files = [];
-    if (want.has("post") || want.has("dvd")) {
+    {
       const url = URL.createObjectURL(blob), img = await wsImg(url);
       if (Math.abs(img.naturalWidth - WS.REF) > 2) console.info(`Cover ist ${img.naturalWidth} px breit – DVD und Ausschnitt werden umgerechnet.`);
       if (want.has("post")) files.push({ kind: "post", name: `${base}_Post.png`, blob: await wsPng(await wsPost(img, n, xmas)), label: xmas ? "Insta-Post (Weihnachten)" : "Insta-Post", sub: "1080 × 1440 · 3:4" });
       if (want.has("dvd")) files.push({ kind: "dvd", name: `${base}_DVD.png`, blob: await wsPng(await wsCutout(img)), label: "DVD freigestellt", sub: "PNG ohne Hintergrund" });
+      if (want.has("cover")) {
+        const cb = await wsCoverFile(img);
+        files.push({ kind: "cover", name: `${base}_Cover.jpg`, blob: cb, label: "Cover", sub: `3000 × 3000 · JPG · ${(cb.size / 1e6).toFixed(1).replace(".", ",")} MB` });
+      }
       URL.revokeObjectURL(url);
-    }
-    if (want.has("cover")) {
-      const ext = (blob.type.split("/")[1] || "png").replace("jpeg", "jpg");
-      files.push({ kind: "cover", name: `${base}_Cover.${ext}`, blob, label: "Cover", sub: "Original" });
     }
     for (const f of files) f.data = new Uint8Array(await f.blob.arrayBuffer());
     const zip = wsZip(files);
